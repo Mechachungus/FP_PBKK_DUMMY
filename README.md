@@ -18,10 +18,11 @@ Copy-Item .env.example .env
 ```
 Edit `backend/.env` and set strong random values for `JWT_SECRET` and `JWT_REFRESH_SECRET` (the app refuses to start if either is missing or blank).
 
-### 2. Install dependencies, migrate database, build, and test
+### 2. Install dependencies, migrate database, generate Prisma client, build, and test
 ```powershell
 pnpm install --frozen-lockfile
 pnpm prisma migrate deploy
+pnpm prisma generate
 pnpm build
 pnpm test:cov
 ```
