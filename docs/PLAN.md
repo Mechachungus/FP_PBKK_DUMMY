@@ -380,5 +380,5 @@ model OrderItem {
 3. **Currency:** IDR stored as integers, formatted as `Rp` (e.g. `Rp 199.000`).
 4. **Image serving:** `GET /upload/:filename` is public for product images only; path traversal and directory listing are blocked and tested.
 5. **Existing files:** `final-project.pdf` and `Past Works/` stay in place; `Past Works/` (plus `previous-tasks/`, `.env`, `node_modules/`, `uploads/`, `coverage/`, `*.db`) are gitignored.
-6. **Build order:** Complete and test the core flow (auth, products, browse, cart, orders) before emails and dashboard. Mailpit Windows installation (no Docker) will be shared before the email phase.
+6. **Build order:** Complete and test the core flow (auth, products, browse, cart, orders) before emails and dashboard. From Phase 3 onward, **each phase includes its corresponding frontend pages**. Mailpit Windows installation (no Docker) will be shared before the email phase.
 7. **Git:** Initialized on branch `main` with remote `origin` = `https://github.com/Mechachungus/FP_PBKK_DUMMY.git`.

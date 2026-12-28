@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UploadedFiles,
   UseGuards,
   UseInterceptors,
@@ -23,6 +24,7 @@ import {
   MAX_IMAGES_PER_PRODUCT,
 } from '../upload/image-upload.options';
 import { CreateProductDto } from './dto/create-product.dto';
+import { QueryProductsDto } from './dto/query-products.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { ProductsService } from './products.service';
 
@@ -31,8 +33,8 @@ export class ProductsController {
   constructor(private readonly productsService: ProductsService) {}
 
   @Get()
-  findAll() {
-    return this.productsService.findAllPublic();
+  findAll(@Query() query: QueryProductsDto) {
+    return this.productsService.findAllPublic(query);
   }
 
   @Get('mine')

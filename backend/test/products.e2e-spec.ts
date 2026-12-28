@@ -332,7 +332,8 @@ describe('Products & Uploads (e2e)', () => {
       const publicList = await request(app.getHttpServer())
         .get('/products')
         .expect(200);
-      expect(publicList.body).toHaveLength(0);
+      expect(publicList.body.items).toHaveLength(0);
+      expect(publicList.body.meta).toMatchObject({ total: 0, page: 1 });
 
       const dbProduct = await prisma.product.findUnique({
         where: { id: productId },
@@ -340,6 +341,244 @@ describe('Products & Uploads (e2e)', () => {
       expect(dbProduct).not.toBeNull();
       expect(dbProduct!.deletedAt).not.toBeNull();
       expect(dbProduct!.isAvailable).toBe(false);
+    });
+
+    it('rejects PATCH uploads exceeding 5 total images (400) and deletes rejected files', async () => {
+      const created = await request(app.getHttpServer())
+        .post('/products')
+        .set('Authorization', `Bearer ${seller1Token}`)
+        .field('name', 'Max Images Item')
+        .field('description', 'Starts with 4 images')
+        .field('priceIdr', '99000')
+        .field('stock', '10')
+        .field('categoryId', categoryId)
+        .attach('images', PNG_BUFFER, { filename: '1.png', contentType: 'image/png' })
+        .attach('images', PNG_BUFFER, { filename: '2.png', contentType: 'image/png' })
+        .attach('images', PNG_BUFFER, { filename: '3.png', contentType: 'image/png' })
+        .attach('images', PNG_BUFFER, { filename: '4.png', contentType: 'image/png' })
+        .expect(201);
+
+      const productId = created.body.id as string;
+      const beforeFiles = listUploadFiles();
+      expect(beforeFiles).toHaveLength(4);
+
+      // Adding 2 more would make 6 (> 5) -> 400 and delete the 2 newly saved files
+      await request(app.getHttpServer())
+        .patch(`/products/${productId}`)
+        .set('Authorization', `Bearer ${seller1Token}`)
+        .attach('images', JPEG_BUFFER, { filename: '5.jpg', contentType: 'image/jpeg' })
+        .attach('images', JPEG_BUFFER, { filename: '6.jpg', contentType: 'image/jpeg' })
+        .expect(400);
+
+      expect(listUploadFiles()).toHaveLength(4);
+    });
+
+    it('automatically makes restocked products available unless explicitly disabled', async () => {
+      const created = await request(app.getHttpServer())
+        .post('/products')
+        .set('Authorization', `Bearer ${seller1Token}`)
+        .field('name', 'Restock Item')
+        .field('description', 'Created with zero stock')
+        .field('priceIdr', '120000')
+        .field('stock', '0')
+        .field('categoryId', categoryId)
+        .expect(201);
+
+      expect(created.body.isAvailable).toBe(true);
+      expect(created.body.available).toBe(false);
+
+      // Restock -> automatically available
+      const restocked = await request(app.getHttpServer())
+        .patch(`/products/${created.body.id}`)
+        .set('Authorization', `Bearer ${seller1Token}`)
+        .field('stock', '8')
+        .expect(200);
+      expect(restocked.body.available).toBe(true);
+
+      // Seller explicitly disables -> stays unavailable even with stock > 0
+      const disabled = await request(app.getHttpServer())
+        .patch(`/products/${created.body.id}`)
+        .set('Authorization', `Bearer ${seller1Token}`)
+        .field('isAvailable', 'false')
+        .field('stock', '15')
+        .expect(200);
+      expect(disabled.body.isAvailable).toBe(false);
+      expect(disabled.body.available).toBe(false);
+    });
+  });
+
+  describe('Phase 3: browse, search, filter, sort, pagination', () => {
+    it('supports search, category, price range, availability, sorting (incl. popular), and pagination', async () => {
+      const fashionCat = await request(app.getHttpServer())
+        .post('/categories')
+        .set('Authorization', `Bearer ${seller1Token}`)
+        .send({ name: 'Fashion' })
+        .expect(201);
+
+      const p1 = await request(app.getHttpServer())
+        .post('/products')
+        .set('Authorization', `Bearer ${seller1Token}`)
+        .field('name', 'Budget Earbuds')
+        .field('description', 'Clear wireless audio for daily commute')
+        .field('priceIdr', '150000')
+        .field('stock', '10')
+        .field('categoryId', categoryId)
+        .expect(201);
+
+      const p2 = await request(app.getHttpServer())
+        .post('/products')
+        .set('Authorization', `Bearer ${seller1Token}`)
+        .field('name', 'Studio Headphones')
+        .field('description', 'Reference grade wireless sound')
+        .field('priceIdr', '1500000')
+        .field('stock', '0')
+        .field('categoryId', categoryId)
+        .expect(201);
+
+      const p3 = await request(app.getHttpServer())
+        .post('/products')
+        .set('Authorization', `Bearer ${seller1Token}`)
+        .field('name', 'Canvas Jacket')
+        .field('description', 'Warm everyday outerwear')
+        .field('priceIdr', '450000')
+        .field('stock', '5')
+        .field('categoryId', fashionCat.body.id as string)
+        .expect(201);
+
+      // Seed orders directly to test popularity (p3 sold 5, p1 sold 2, p2 cancelled 10)
+      const seller = await prisma.user.findUnique({ where: { email: 'seller1@example.com' } });
+      const buyer = await prisma.user.findUnique({ where: { email: 'customer@example.com' } });
+
+      await prisma.order.create({
+        data: {
+          orderNumber: 'ORD-TEST-1',
+          customerId: buyer!.id,
+          sellerId: seller!.id,
+          status: 'DELIVERED',
+          totalIdr: 2250000,
+          shippingAddress: 'Jl. Test 1',
+          items: {
+            create: {
+              productId: p3.body.id as string,
+              productName: 'Canvas Jacket',
+              priceAtPurchase: 450000,
+              quantity: 5,
+            },
+          },
+        },
+      });
+
+      await prisma.order.create({
+        data: {
+          orderNumber: 'ORD-TEST-2',
+          customerId: buyer!.id,
+          sellerId: seller!.id,
+          status: 'SHIPPED',
+          totalIdr: 300000,
+          shippingAddress: 'Jl. Test 1',
+          items: {
+            create: {
+              productId: p1.body.id as string,
+              productName: 'Budget Earbuds',
+              priceAtPurchase: 150000,
+              quantity: 2,
+            },
+          },
+        },
+      });
+
+      await prisma.order.create({
+        data: {
+          orderNumber: 'ORD-TEST-3',
+          customerId: buyer!.id,
+          sellerId: seller!.id,
+          status: 'CANCELLED',
+          totalIdr: 15000000,
+          shippingAddress: 'Jl. Test 1',
+          items: {
+            create: {
+              productId: p2.body.id as string,
+              productName: 'Studio Headphones',
+              priceAtPurchase: 1500000,
+              quantity: 10,
+            },
+          },
+        },
+      });
+
+      // Search by description
+      const searchRes = await request(app.getHttpServer())
+        .get('/products?search=wireless')
+        .expect(200);
+      expect(searchRes.body.items).toHaveLength(2);
+
+      // Filter by category slug
+      const catRes = await request(app.getHttpServer())
+        .get('/products?category=fashion')
+        .expect(200);
+      expect(catRes.body.items).toHaveLength(1);
+      expect(catRes.body.items[0].id).toBe(p3.body.id);
+
+      // Filter by price range
+      const priceRes = await request(app.getHttpServer())
+        .get('/products?minPrice=100000&maxPrice=500000')
+        .expect(200);
+      expect(priceRes.body.items).toHaveLength(2);
+
+      // Filter by availability
+      const inStockRes = await request(app.getHttpServer())
+        .get('/products?inStock=true')
+        .expect(200);
+      expect(inStockRes.body.items).toHaveLength(2);
+
+      const outOfStockRes = await request(app.getHttpServer())
+        .get('/products?inStock=false')
+        .expect(200);
+      expect(outOfStockRes.body.items).toHaveLength(1);
+      expect(outOfStockRes.body.items[0].id).toBe(p2.body.id);
+
+      // Sort by price ascending & descending
+      const ascRes = await request(app.getHttpServer())
+        .get('/products?sort=price_asc')
+        .expect(200);
+      expect(ascRes.body.items.map((p: { priceIdr: number }) => p.priceIdr)).toEqual([
+        150000, 450000, 1500000,
+      ]);
+
+      const descRes = await request(app.getHttpServer())
+        .get('/products?sort=price_desc')
+        .expect(200);
+      expect(descRes.body.items.map((p: { priceIdr: number }) => p.priceIdr)).toEqual([
+        1500000, 450000, 150000,
+      ]);
+
+      // Sort by popularity (cancelled order excluded -> p3(5), p1(2), p2(0))
+      const popRes = await request(app.getHttpServer())
+        .get('/products?sort=popular')
+        .expect(200);
+      expect(popRes.body.items.map((p: { id: string }) => p.id)).toEqual([
+        p3.body.id,
+        p1.body.id,
+        p2.body.id,
+      ]);
+      expect(popRes.body.items[0].unitsSold).toBe(5);
+
+      // Pagination
+      const page1 = await request(app.getHttpServer())
+        .get('/products?sort=price_asc&page=1&limit=2')
+        .expect(200);
+      expect(page1.body.items).toHaveLength(2);
+      expect(page1.body.meta).toEqual({ total: 3, page: 1, limit: 2, totalPages: 2 });
+
+      const page2 = await request(app.getHttpServer())
+        .get('/products?sort=price_asc&page=2&limit=2')
+        .expect(200);
+      expect(page2.body.items).toHaveLength(1);
+
+      // Page size cap enforced (> 50 rejected)
+      await request(app.getHttpServer())
+        .get('/products?limit=100')
+        .expect(400);
     });
   });
 
