@@ -7,6 +7,7 @@ import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { createHash, randomUUID } from 'crypto';
 import { UserRole } from '../common/constants';
+import { getRequiredEnv } from '../common/env.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthUser, JwtPayload } from './dto/jwt-payload.dto';
 import { LoginDto } from './dto/login.dto';
@@ -22,11 +23,11 @@ export class AuthService {
   ) {}
 
   private get accessSecret(): string {
-    return process.env.JWT_SECRET || 'dev-jwt-secret-fallback';
+    return getRequiredEnv('JWT_SECRET');
   }
 
   private get refreshSecret(): string {
-    return process.env.JWT_REFRESH_SECRET || 'dev-jwt-refresh-secret-fallback';
+    return getRequiredEnv('JWT_REFRESH_SECRET');
   }
 
   private get accessExpiresIn(): string {
